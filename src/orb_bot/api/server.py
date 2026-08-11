@@ -39,6 +39,7 @@ def create_app(settings: Settings, engine: TradingEngine, store: TradeStore) -> 
             "started_at": s.started_at.isoformat() if s.started_at else None,
             "flatten_pending": s.flatten_pending,
             "errors": s.errors,
+            "news": s.news,
         }
 
     @app.get("/api/params", response_model=RiskParams)

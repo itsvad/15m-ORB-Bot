@@ -24,3 +24,10 @@ account_equity: 50000.0
 max_contracts: 20
 max_trades_per_day: 1
 enabled: true
+news_filter_enabled: true
+news_keywords:
+- CPI
+- PPI
+- Interest Rate
+- FOMC
+news_buffer_minutes: 2

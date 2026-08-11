@@ -24,6 +24,7 @@ _ALERT_KINDS = {
     "trade_closed",
     "day_skipped",
     "entries_cancelled",
+    "news_lockout",
 }
 
 _FLATTEN_CONFIRM_WINDOW_S = 30
@@ -65,6 +66,12 @@ class TelegramControlBot:
             )
         else:
             lines.append("Open: none")
+        if s.news:
+            next_event = s.news.get("next_event")
+            if next_event:
+                lines.append(f"Next news lockout: {next_event['title']} @ {next_event['time']}")
+            if s.news.get("financial_juice_last_error"):
+                lines.append(f"Financial Juice fetch error: {s.news['financial_juice_last_error']}")
         if s.errors:
             lines.append("Recent errors: " + "; ".join(s.errors))
         await self._reply(update, "\n".join(lines))

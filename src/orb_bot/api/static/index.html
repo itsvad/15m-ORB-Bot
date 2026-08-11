@@ -111,6 +111,10 @@ const FIELD_GROUPS = [
   ["Controls", [
     ["max_trades_per_day", "number"], ["enabled", "checkbox"],
   ]],
+  ["News Guard", [
+    ["news_filter_enabled", "checkbox"], ["news_buffer_minutes", "number"],
+    ["news_keywords", "csv-list"],
+  ]],
 ];
 
 function getToken() {
@@ -162,6 +166,12 @@ function buildParamsForm(params) {
           if (params[name] === opt) o.selected = true;
           input.appendChild(o);
         }
+      } else if (type === "csv-list") {
+        input = document.createElement("input");
+        input.type = "text";
+        input.dataset.listField = "true";
+        input.value = (params[name] || []).join(", ");
+        input.placeholder = "comma-separated, e.g. CPI, PPI, Interest Rate, FOMC";
       } else {
         input = document.createElement("input");
         input.type = type;
@@ -183,7 +193,8 @@ async function saveParams(ev) {
   const updated = { ...cur };
   for (const el of form.elements) {
     if (!el.name) continue;
-    if (el.type === "checkbox") updated[el.name] = el.checked;
+    if (el.dataset.listField) updated[el.name] = el.value.split(",").map((s) => s.trim()).filter(Boolean);
+    else if (el.type === "checkbox") updated[el.name] = el.checked;
     else if (el.type === "number") updated[el.name] = parseFloat(el.value);
     else updated[el.name] = el.value;
   }
@@ -215,6 +226,13 @@ function renderStatus(s) {
   if (s.active_trade) {
     const t = s.active_trade;
     rows.push(["Open position", `${t.side.toUpperCase()} ${t.remaining_qty}/${t.qty} @ ${t.entry_price} stop ${t.stop_price} (${t.state})`]);
+  }
+  if (s.news) {
+    const ne = s.news.next_event;
+    rows.push(["Next news lockout", ne ? `${ne.title} @ ${(ne.time || "").replace("T", " ").slice(0, 16)}` : "none scheduled today"]);
+    if (s.news.financial_juice_last_error) {
+      rows.push(["Financial Juice error", s.news.financial_juice_last_error]);
+    }
   }
   document.getElementById("statusBody").innerHTML = rows
     .map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");

@@ -24,6 +24,10 @@ dry-run mode.**
 * **Small-size rule**: if 10% of the position would round to 0 contracts (e.g. 2-5
   full-size ES contracts), the whole position closes at the take-profit level instead of
   splitting - there's nothing left to trail.
+* **News guard**: ahead of high-impact releases (CPI, PPI, Interest Rate, FOMC by default -
+  keyword list is configurable), the bot flattens any open position, cancels any pending
+  breakout orders, and takes no further trades for the rest of that day. See "News guard"
+  below for how the release calendar is sourced.
 
 All of the above are risk parameters, editable at runtime from the web dashboard (or by
 editing `config/risk_params.yaml` directly) - see `src/orb_bot/config.py:RiskParams` for the
@@ -48,7 +52,12 @@ src/orb_bot/
     replay_feed.py       Replays a CSV of 1-min OHLC bars (default dry-run feed)
     synthetic_feed.py    Synthetic random-walk bars, for pipeline smoke tests
     tradovate_feed.py    Live Tradovate market-data websocket -> 1-min bars (NOT YET VALIDATED)
-  engine/bot.py       Orchestrator: feed -> strategy -> broker/storage/notifier, pause/resume/flatten
+  news/
+    models.py            NewsEvent + keyword matching
+    manual_calendar.py    Hand-maintained calendar (config/news_calendar.yaml) - reliable
+    financial_juice.py     Live FJ calendar scraper (NOT YET VALIDATED - see below)
+    guard.py                Merges both sources, tracks lockout timing/state
+  engine/bot.py       Orchestrator: feed -> strategy -> broker/storage/notifier, pause/resume/flatten/news
   storage/db.py       SQLite trade log + win-rate/profit-factor stats
   telegram/bot.py     Telegram alerts + /status /pause /resume /flatten
   api/server.py       FastAPI REST API + static/index.html dashboard
@@ -56,7 +65,9 @@ src/orb_bot/
 tests/                 pytest unit + integration tests
 data_samples/          Sample 1-min ES CSV for a demo dry run
 deploy/                Dockerfile, docker-compose, systemd unit, deployment notes
+scripts/check_news_feed.py  Standalone tool to validate the news guard/FJ scraper
 config/risk_params.yaml  Persisted, hot-editable risk parameters
+config/news_calendar.yaml  Hand-maintained CPI/PPI/FOMC calendar
 ```
 
 ## Quick start (dry run)
@@ -113,9 +124,48 @@ network access to the dashboard on a public VM.
 
 Set `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID` in `.env`. The bot then:
 
-* Pushes alerts on entries, stop moves, partial exits, trade closes, and skipped days.
+* Pushes alerts on entries, stop moves, partial exits, trade closes, skipped days, and news
+  lockouts.
 * Responds to `/status`, `/pause`, `/resume`, `/flatten` (requires `/flatten_confirm` within
-  30s), `/help` - only from the configured chat id.
+  30s), `/help` - only from the configured chat id. `/status` also shows the next scheduled
+  news lockout for the day.
+
+## News guard
+
+Ahead of high-impact releases matching a configurable keyword list (default: `CPI`, `PPI`,
+`Interest Rate`, `FOMC` - case-insensitive substring match against the event title), the bot:
+
+1. Closes any open position and cancels any pending/armed breakout orders, with the flatten
+   landing **at least `news_buffer_minutes` (default 2) before** the release time.
+2. Takes no further trades for the rest of that session day - even if a new opening range
+   would otherwise have set up cleanly after the news.
+
+`news_filter_enabled`, `news_keywords`, and `news_buffer_minutes` are hot-editable risk
+parameters (dashboard "News Guard" section, or `config/risk_params.yaml`).
+
+**Event source**: two are merged, either one firing a keyword match triggers the lockout:
+
+* **Manual calendar** (`config/news_calendar.yaml`) - the reliable backbone. FOMC dates are
+  published by the Fed months ahead (federalreserve.gov/monetarypolicy/fomccalendars.htm) and
+  CPI/PPI release dates by the BLS (bls.gov/schedule/news_release/), so hand-entering them is
+  realistically more dependable than scraping. The file ships empty with the format and
+  official sources documented inline - fill it in before relying on the guard.
+* **Financial Juice scraper** (`news/financial_juice.py`) - fetches
+  `financialjuice.com/calendar` and parses it with configurable CSS selectors (`NEWS_FJ_*` in
+  `.env`). **This has not been validated against the live site** (this project's development
+  environment couldn't reach financialjuice.com to confirm its markup), so the selectors are
+  an educated guess, not a confirmed integration. Before trusting it:
+  ```bash
+  PYTHONPATH=src python scripts/check_news_feed.py
+  ```
+  This prints what the manual calendar and the FJ scraper each parsed for today, which
+  matched your keywords, and whether a lockout is currently due - compare the FJ output
+  against what's actually on the page and adjust `NEWS_FJ_ROW_SELECTOR` /
+  `NEWS_FJ_TITLE_SELECTOR` / `NEWS_FJ_TIME_SELECTOR` in `.env` until it matches (no code
+  changes needed). Set `NEWS_FJ_ENABLED=false` to run on the manual calendar alone. A
+  scraper failure at runtime never disables the filter - it's logged (and surfaced in
+  `/status` and the dashboard) and the guard falls back to the manual calendar for that
+  refresh cycle.
 
 ## Going live
 

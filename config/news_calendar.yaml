@@ -1,0 +1,28 @@
+# Manually maintained high-impact economic release calendar.
+#
+# This is the reliable backbone of the news guard (see README.md "News guard" section):
+# FOMC/CPI/PPI dates are published by the Fed and BLS months in advance, so hand-entering
+# them here is more dependable than scraping a live page. It's merged with (and used as a
+# fallback for) the Financial Juice live scraper - either source firing a keyword match
+# triggers the lockout.
+#
+# `datetime` must be ISO-8601 with a UTC offset (or a timezone-naive value, interpreted in
+# the bot's session_timezone). Times are release times, e.g. FOMC statements are 2:00pm ET
+# and CPI/PPI are 8:30am ET on their release day.
+#
+# Official sources:
+#   FOMC meeting calendar: https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+#   BLS economic release schedule (CPI/PPI): https://www.bls.gov/schedule/news_release/
+#
+# Example (uncomment and edit with real, confirmed dates before relying on this):
+# events:
+#   - title: "FOMC Rate Decision"
+#     datetime: "2026-09-16T14:00:00-04:00"
+#   - title: "FOMC Press Conference"
+#     datetime: "2026-09-16T14:30:00-04:00"
+#   - title: "CPI m/m"
+#     datetime: "2026-09-11T08:30:00-04:00"
+#   - title: "PPI m/m"
+#     datetime: "2026-09-10T08:30:00-04:00"
+
+events: []

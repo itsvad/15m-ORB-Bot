@@ -139,3 +139,54 @@ def test_small_size_closes_full_at_partial_target_when_trail_disabled():
     assert len(closed) == 1
     assert closed[0].data["reason"] == "full_tp_no_trail"
     assert closed[0].data["qty"] == trade.qty
+
+
+def test_lock_for_news_closes_open_trade_and_blocks_rest_of_day():
+    strat = OrbStrategy(base_params(entry_offset_ticks=2, stop_offset_ticks=2))
+    for bar in build_range_bars(low=5000.0, high=5020.0):
+        strat.on_bar(bar)
+    strat.on_bar(mk_bar(9, 45, 5020, 5020, 5020, 5020))
+    strat.on_bar(mk_bar(9, 46, 5020, 5021, 5019, 5020.6))
+    trade = strat.active_trade
+    assert trade is not None and not trade.is_closed
+
+    decisions = strat.lock_for_news(mk_bar(9, 47, 0, 0, 0, 0).ts, 5025.0, "CPI m/m")
+    kinds = [d.kind for d in decisions]
+    assert "news_lockout" in kinds
+    assert trade.is_closed
+    assert trade.exit_reason == "news_lockout"
+    assert strat.day_state.value == "done_for_day"
+    assert strat.news_lock_reason == "CPI m/m"
+
+    # further bars the same day must not arm/enter anything
+    later_decisions = strat.on_bar(mk_bar(10, 30, 5025, 5040, 5025, 5040))
+    assert later_decisions == []
+
+
+def test_lock_for_news_with_no_open_trade_still_blocks_day():
+    strat = OrbStrategy(base_params(range_min_points=100))  # force range filter to skip
+    for bar in build_range_bars(low=5000.0, high=5020.0):
+        strat.on_bar(bar)
+    strat.on_bar(mk_bar(9, 45, 5020, 5020, 5020, 5020))
+    assert strat.day_state.value == "range_invalid"
+
+    decisions = strat.lock_for_news(mk_bar(9, 46, 0, 0, 0, 0).ts, 5020.0, "FOMC Statement")
+    assert strat.active_trade is None
+    assert strat.day_state.value == "done_for_day"
+    assert any(d.kind == "news_lockout" for d in decisions)
+
+
+def test_news_lock_resets_on_a_new_day():
+    strat = OrbStrategy(base_params())
+    for bar in build_range_bars(low=5000.0, high=5020.0):
+        strat.on_bar(bar)
+    strat.on_bar(mk_bar(9, 45, 5020, 5020, 5020, 5020))
+    strat.lock_for_news(mk_bar(9, 46, 0, 0, 0, 0).ts, 5020.0, "PPI m/m")
+    assert strat.news_lock_reason == "PPI m/m"
+
+    next_day_bar = Bar(
+        ts=datetime(2026, 3, 3, 9, 30, tzinfo=ET), open=5020, high=5021, low=5019, close=5020
+    )
+    strat.on_bar(next_day_bar)
+    assert strat.news_lock_reason is None
+    assert strat.day_state.value == "waiting_for_range"

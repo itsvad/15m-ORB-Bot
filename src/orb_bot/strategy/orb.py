@@ -45,6 +45,7 @@ class OrbStrategy:
         self.active_trade: Trade | None = None
         self._sma_window: deque[float] = deque(maxlen=params.trail_sma_period)
         self.paused = False
+        self.news_lock_reason: str | None = None
 
     def update_params(self, params: RiskParams) -> None:
         """Hot-swap risk parameters. Only affects future days/decisions, not an open trade's
@@ -60,6 +61,7 @@ class OrbStrategy:
         self.trades_today = 0
         self.active_trade = None
         self._sma_window.clear()
+        self.news_lock_reason = None
 
         open_t = _hhmm(self.params.session_open)
         range_start = datetime.combine(session_date, open_t, tzinfo=self.tz)
@@ -361,3 +363,26 @@ class OrbStrategy:
             return None
         trade = self.active_trade
         return self._close_trade(trade, ts, price, trade.remaining_qty, reason)
+
+    def lock_for_news(self, ts: datetime, price: float, event_title: str) -> list[Decision]:
+        """Flatten any open position/pending entries and block new entries for the rest of
+        the session day (the news guard calls this ahead of high-impact releases). Idempotent
+        against day_state - safe to call even if there's nothing open (e.g. still ARMED with
+        no fill, or already DONE_FOR_DAY)."""
+        decisions: list[Decision] = []
+        if self.active_trade is not None and not self.active_trade.is_closed:
+            decisions.append(self._close_trade(
+                self.active_trade, ts, price, self.active_trade.remaining_qty, "news_lockout"
+            ))
+        self.day_state = DayState.DONE_FOR_DAY
+        self.news_lock_reason = event_title
+        decisions.append(
+            Decision(
+                "news_lockout",
+                ts,
+                f"News lockout: '{event_title}' - flattened and blocking new entries for the "
+                f"rest of the day",
+                {"event_title": event_title},
+            )
+        )
+        return decisions

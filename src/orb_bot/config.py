@@ -43,6 +43,19 @@ class Settings(BaseSettings):
     feed_source: Literal["auto", "replay", "synthetic"] = Field(default="auto", alias="FEED_SOURCE")
     synthetic_days: int = Field(default=5, alias="SYNTHETIC_DAYS")
 
+    # --- News guard (Financial Juice scraper + manual calendar fallback) ---
+    news_manual_calendar_path: str = Field(default="config/news_calendar.yaml", alias="NEWS_MANUAL_CALENDAR_PATH")
+    news_financial_juice_enabled: bool = Field(default=True, alias="NEWS_FJ_ENABLED")
+    news_fj_url: str = Field(default="https://www.financialjuice.com/calendar", alias="NEWS_FJ_URL")
+    news_fj_timezone: str = Field(default="America/New_York", alias="NEWS_FJ_TIMEZONE")
+    # CSS selectors for the FJ calendar page. Best-effort defaults - NOT verified against the
+    # live site (see news/financial_juice.py docstring). Override here if the site's markup
+    # differs, without touching code.
+    news_fj_row_selector: str = Field(default="tr.calendar-row, .calendar-table tbody tr", alias="NEWS_FJ_ROW_SELECTOR")
+    news_fj_title_selector: str = Field(default=".event, .calendar-event-title, td.event", alias="NEWS_FJ_TITLE_SELECTOR")
+    news_fj_time_selector: str = Field(default=".time, .calendar-time, td.time", alias="NEWS_FJ_TIME_SELECTOR")
+    news_fj_refresh_seconds: int = Field(default=900, alias="NEWS_FJ_REFRESH_SECONDS")
+
     @property
     def is_dry_run(self) -> bool:
         return self.orb_mode == "dry_run"
@@ -93,6 +106,14 @@ class RiskParams(BaseModel):
     # Trading controls.
     max_trades_per_day: int = 1
     enabled: bool = True
+
+    # News guard: flatten everything and stop trading for the day ahead of high-impact
+    # releases. Matching is a case-insensitive substring match against each event's title.
+    news_filter_enabled: bool = True
+    news_keywords: list[str] = Field(
+        default_factory=lambda: ["CPI", "PPI", "Interest Rate", "FOMC"]
+    )
+    news_buffer_minutes: int = 2
 
     def trail_qty(self, total_qty: int) -> int:
         if not self.trail_enabled:

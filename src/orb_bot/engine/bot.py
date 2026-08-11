@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from orb_bot.broker.base import Broker
 from orb_bot.config import RiskParams, Settings, save_risk_params
 from orb_bot.data.feed import MarketDataFeed
+from orb_bot.news.guard import NewsGuard
 from orb_bot.storage.db import TradeStore
 from orb_bot.strategy.decisions import Decision
 from orb_bot.strategy.models import Bar
@@ -37,6 +38,7 @@ class EngineStatus:
     started_at: datetime | None
     flatten_pending: bool = False
     errors: list[str] = field(default_factory=list)
+    news: dict | None = None
 
 
 class TradingEngine:
@@ -47,6 +49,7 @@ class TradingEngine:
         broker: Broker,
         feed: MarketDataFeed,
         store: TradeStore,
+        news_guard: NewsGuard | None = None,
     ):
         self.settings = settings
         self.params = params
@@ -54,6 +57,7 @@ class TradingEngine:
         self.broker = broker
         self.feed = feed
         self.store = store
+        self.news_guard = news_guard
 
         self.listeners: list[DecisionListener] = []
         self.paused = False
@@ -69,6 +73,8 @@ class TradingEngine:
     def update_params(self, params: RiskParams) -> None:
         self.params = params
         self.strategy.update_params(params)
+        if self.news_guard is not None:
+            self.news_guard.update_settings(params.news_keywords, params.news_buffer_minutes)
         save_risk_params(params)
         logger.info("Risk parameters updated")
 
@@ -101,6 +107,7 @@ class TradingEngine:
             started_at=self.started_at,
             flatten_pending=self._flatten_requested,
             errors=list(self._recent_errors[-10:]),
+            news=self.news_guard.status() if self.news_guard is not None else None,
         )
 
     async def run(self) -> None:
@@ -114,6 +121,17 @@ class TradingEngine:
                 if self._flatten_requested:
                     await self._do_flatten(bar)
                     self._flatten_requested = False
+
+                if self.news_guard is not None and self.params.news_filter_enabled:
+                    try:
+                        await self.news_guard.refresh_if_needed(bar.ts)
+                        due = self.news_guard.due_event(bar.ts)
+                        if due is not None:
+                            await self._do_news_lockout(bar, due.title)
+                            self.news_guard.mark_triggered(due)
+                    except Exception:
+                        logger.exception("News guard raised while processing bar %s", bar.ts)
+                        self._recent_errors.append(f"{bar.ts}: news guard error")
 
                 try:
                     decisions = self.strategy.on_bar(bar)
@@ -159,6 +177,16 @@ class TradingEngine:
             await self._handle_decision(decision)
         else:
             logger.info("Flatten requested but no open position to close")
+
+    async def _do_news_lockout(self, bar: Bar, event_title: str) -> None:
+        decisions = self.strategy.lock_for_news(bar.ts, bar.close, event_title)
+        try:
+            await self.broker.emergency_flatten(self.params.symbol)
+        except Exception:
+            logger.exception("Broker emergency_flatten failed during news lockout")
+            self._recent_errors.append("news lockout: emergency_flatten failed")
+        for decision in decisions:
+            await self._handle_decision(decision)
 
 
 def _trade_to_dict(trade) -> dict:

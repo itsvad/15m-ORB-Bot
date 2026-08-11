@@ -27,6 +27,9 @@ from orb_bot.data.replay_feed import ReplayFeed
 from orb_bot.data.synthetic_feed import SyntheticFeed
 from orb_bot.data.tradovate_feed import TradovateFeed
 from orb_bot.engine.bot import TradingEngine
+from orb_bot.news.financial_juice import FinancialJuiceProvider
+from orb_bot.news.guard import NewsGuard
+from orb_bot.news.manual_calendar import ManualCalendar
 from orb_bot.storage.db import TradeStore
 from orb_bot.telegram.bot import TelegramControlBot
 
@@ -62,11 +65,38 @@ async def build_broker_and_feed(params) -> tuple:
     return broker, feed
 
 
+def build_news_guard(params) -> NewsGuard:
+    financial_juice = (
+        FinancialJuiceProvider(
+            url=settings.news_fj_url,
+            timezone=settings.news_fj_timezone,
+            row_selector=settings.news_fj_row_selector,
+            title_selector=settings.news_fj_title_selector,
+            time_selector=settings.news_fj_time_selector,
+        )
+        if settings.news_financial_juice_enabled
+        else None
+    )
+    if financial_juice is None:
+        logger.warning(
+            "NEWS_FJ_ENABLED=false - news guard running on the manual calendar "
+            "(config/news_calendar.yaml) only"
+        )
+    return NewsGuard(
+        manual_calendar=ManualCalendar(settings.news_manual_calendar_path),
+        financial_juice=financial_juice,
+        keywords=params.news_keywords,
+        buffer_minutes=params.news_buffer_minutes,
+        refresh_seconds=settings.news_fj_refresh_seconds,
+    )
+
+
 async def main() -> None:
     params = load_risk_params()
     store = TradeStore()
     broker, feed = await build_broker_and_feed(params)
-    engine = TradingEngine(settings, params, broker, feed, store)
+    news_guard = build_news_guard(params)
+    engine = TradingEngine(settings, params, broker, feed, store, news_guard=news_guard)
 
     telegram_bot = TelegramControlBot(settings, engine)
     app = create_app(settings, engine, store)
