@@ -1,0 +1,26 @@
+[Unit]
+Description=15m ES ORB Trading Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orbbot
+Group=orbbot
+WorkingDirectory=/opt/15m-ORB-Bot
+Environment=PYTHONPATH=/opt/15m-ORB-Bot/src
+EnvironmentFile=/opt/15m-ORB-Bot/.env
+ExecStart=/opt/15m-ORB-Bot/.venv/bin/python -m orb_bot.main
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/var/log/orb-bot/orb-bot.log
+StandardError=append:/var/log/orb-bot/orb-bot.log
+
+# Basic sandboxing
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/15m-ORB-Bot/data /opt/15m-ORB-Bot/config /var/log/orb-bot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

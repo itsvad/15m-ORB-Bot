@@ -1,0 +1,24 @@
+services:
+  orb-bot:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: 15m-orb-bot:latest
+    container_name: orb-bot
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    ports:
+      - "8000:8000"
+    volumes:
+      - orb-data:/app/data
+      - ../config:/app/config
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/status', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  orb-data:

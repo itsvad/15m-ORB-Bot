@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>15m ORB Bot</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --border: #2a2e38; --text: #e6e8ee;
+    --muted: #8b91a0; --green: #3ecf8e; --red: #f2545b; --amber: #e0a839; --accent: #5b8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, Segoe UI, Roboto, sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.dry { background: #24406b; color: #9cc2ff; }
+  .pill.live { background: #5a2020; color: #ff9c9c; }
+  .pill.on { background: #1e4030; color: var(--green); }
+  .pill.off { background: #4a2020; color: var(--red); }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 12px; }
+  .full { grid-column: 1 / -1; }
+  .row { display: flex; justify-content: space-between; padding: 5px 0; font-size: 13px; border-bottom: 1px dashed var(--border); }
+  .row:last-child { border-bottom: none; }
+  .row span:first-child { color: var(--muted); }
+  .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .stat { background: #11131a; border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center; }
+  .stat .v { font-size: 20px; font-weight: 700; }
+  .stat .l { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  form.params { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 16px; }
+  form.params .field { display: flex; flex-direction: column; gap: 3px; }
+  form.params label { font-size: 11px; color: var(--muted); }
+  form.params input, form.params select { background: #11131a; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+  .section-title { grid-column: 1 / -1; font-size: 12px; color: var(--accent); margin-top: 6px; font-weight: 600; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  button { cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; }
+  button.primary { background: var(--accent); color: white; }
+  button.pause { background: var(--amber); color: #211a02; }
+  button.resume { background: var(--green); color: #06210f; }
+  button.flatten { background: var(--red); color: white; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  #toast { position: fixed; bottom: 16px; right: 16px; background: var(--panel); border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>15m ES ORB Bot</h1>
+  <div id="modePill" class="pill dry">DRY RUN</div>
+</header>
+<main>
+  <div class="panel">
+    <h2>Status</h2>
+    <div id="statusBody"></div>
+    <div class="actions">
+      <button class="pause" onclick="pauseBot()">Pause</button>
+      <button class="resume" onclick="resumeBot()">Resume</button>
+      <button class="flatten" onclick="flattenBot()">Emergency Flatten</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Performance</h2>
+    <div class="stats-grid" id="statsGrid"></div>
+  </div>
+
+  <div class="panel full">
+    <h2>Risk Parameters</h2>
+    <form class="params" id="paramsForm" onsubmit="saveParams(event)"></form>
+    <div class="actions"><button class="primary" type="submit" form="paramsForm">Save Parameters</button></div>
+  </div>
+
+  <div class="panel full">
+    <h2>Trade Log</h2>
+    <table>
+      <thead><tr><th>Side</th><th>Entry</th><th>Stop</th><th>Qty</th><th>Opened</th><th>Closed</th><th>Exit</th><th>PnL</th></tr></thead>
+      <tbody id="tradesBody"></tbody>
+    </table>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const FIELD_GROUPS = [
+  ["Instrument", [
+    ["symbol", "text"], ["tick_size", "number"], ["point_value", "number"],
+  ]],
+  ["Session", [
+    ["session_timezone", "text"], ["session_open", "text"], ["session_close", "text"], ["opening_range_minutes", "number"],
+  ]],
+  ["Entries / Stops", [
+    ["entry_offset_ticks", "number"], ["stop_offset_ticks", "number"],
+    ["range_min_points", "number"], ["range_max_points", "number"],
+  ]],
+  ["Breakeven", [
+    ["breakeven_trigger_r", "number"], ["breakeven_buffer_ticks", "number"],
+  ]],
+  ["Scale-out / Trail", [
+    ["partial_tp_r", "number"], ["partial_tp_pct", "number"],
+    ["trail_enabled", "checkbox"], ["trail_sma_period", "number"],
+    ["trail_max_r", "number"], ["full_tp_r", "number"],
+  ]],
+  ["Position Sizing", [
+    ["risk_mode", "select:dollars,percent"], ["risk_dollars", "number"],
+    ["risk_percent", "number"], ["account_equity", "number"], ["max_contracts", "number"],
+  ]],
+  ["Controls", [
+    ["max_trades_per_day", "number"], ["enabled", "checkbox"],
+  ]],
+];
+
+function getToken() {
+  let t = localStorage.getItem("orb_api_token");
+  if (!t) {
+    t = prompt("Enter API token (X-Api-Token, from your .env API_AUTH_TOKEN):") || "";
+    localStorage.setItem("orb_api_token", t);
+  }
+  return t;
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  setTimeout(() => (el.style.display = "none"), 3000);
+}
+
+async function api(path, opts = {}) {
+  const headers = opts.body ? { "Content-Type": "application/json", "X-Api-Token": getToken() } : {};
+  const res = await fetch(path, { ...opts, headers });
+  if (!res.ok) {
+    toast(`Error: ${res.status} ${await res.text()}`);
+    throw new Error(`${res.status}`);
+  }
+  return res.json();
+}
+
+function buildParamsForm(params) {
+  const form = document.getElementById("paramsForm");
+  form.innerHTML = "";
+  for (const [title, fields] of FIELD_GROUPS) {
+    const t = document.createElement("div");
+    t.className = "section-title";
+    t.textContent = title;
+    form.appendChild(t);
+    for (const [name, type] of fields) {
+      const wrap = document.createElement("div");
+      wrap.className = "field";
+      const label = document.createElement("label");
+      label.textContent = name;
+      wrap.appendChild(label);
+      let input;
+      if (type.startsWith("select:")) {
+        input = document.createElement("select");
+        for (const opt of type.split(":")[1].split(",")) {
+          const o = document.createElement("option");
+          o.value = opt; o.textContent = opt;
+          if (params[name] === opt) o.selected = true;
+          input.appendChild(o);
+        }
+      } else {
+        input = document.createElement("input");
+        input.type = type;
+        if (type === "checkbox") input.checked = !!params[name];
+        else input.value = params[name];
+        if (type === "number") input.step = "any";
+      }
+      input.name = name;
+      wrap.appendChild(input);
+      form.appendChild(wrap);
+    }
+  }
+}
+
+async function saveParams(ev) {
+  ev.preventDefault();
+  const cur = await api("/api/params");
+  const form = document.getElementById("paramsForm");
+  const updated = { ...cur };
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") updated[el.name] = el.checked;
+    else if (el.type === "number") updated[el.name] = parseFloat(el.value);
+    else updated[el.name] = el.value;
+  }
+  await api("/api/params", { method: "POST", body: JSON.stringify(updated) });
+  toast("Parameters saved");
+}
+
+async function pauseBot() { await api("/api/pause", { method: "POST", body: "{}" }); toast("Paused"); refresh(); }
+async function resumeBot() { await api("/api/resume", { method: "POST", body: "{}" }); toast("Resumed"); refresh(); }
+async function flattenBot() {
+  if (!confirm("Close any open position and cancel working orders immediately?")) return;
+  await api("/api/flatten", { method: "POST", body: "{}" });
+  toast("Flatten requested");
+}
+
+function renderStatus(s) {
+  const modePill = document.getElementById("modePill");
+  modePill.textContent = s.mode === "live" ? "LIVE" : "DRY RUN";
+  modePill.className = "pill " + (s.mode === "live" ? "live" : "dry");
+  const rows = [
+    ["Running", s.running ? "yes" : "no"],
+    ["Paused", s.paused ? "YES" : "no"],
+    ["Broker connected", s.connected ? "yes" : "no"],
+    ["Day state", s.day_state],
+    ["Symbol", s.symbol],
+    ["Trades today", s.trades_today],
+    ["Last bar", s.last_bar_ts || "-"],
+  ];
+  if (s.active_trade) {
+    const t = s.active_trade;
+    rows.push(["Open position", `${t.side.toUpperCase()} ${t.remaining_qty}/${t.qty} @ ${t.entry_price} stop ${t.stop_price} (${t.state})`]);
+  }
+  document.getElementById("statusBody").innerHTML = rows
+    .map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
+}
+
+function renderStats(s) {
+  const items = [
+    ["Win rate", s.win_rate + "%"],
+    ["Profit factor", s.profit_factor ?? "-"],
+    ["Trades", s.total_trades],
+    ["W / L", `${s.wins} / ${s.losses}`],
+    ["Net PnL", "$" + s.net_pnl],
+    ["Avg R", s.avg_r ?? "-"],
+    ["Gross profit", "$" + s.gross_profit],
+    ["Gross loss", "$" + s.gross_loss],
+  ];
+  document.getElementById("statsGrid").innerHTML = items
+    .map(([l, v]) => `<div class="stat"><div class="v ${typeof v === "string" && v.startsWith("-") ? "neg" : ""}">${v}</div><div class="l">${l}</div></div>`)
+    .join("");
+}
+
+function renderTrades(trades) {
+  document.getElementById("tradesBody").innerHTML = trades
+    .map((t) => `<tr>
+      <td>${t.side}</td><td>${t.entry_price}</td><td>${t.initial_stop}</td><td>${t.qty}</td>
+      <td>${(t.opened_at || "").replace("T", " ").slice(0, 19)}</td>
+      <td>${(t.closed_at || "").replace("T", " ").slice(0, 19)}</td>
+      <td>${t.exit_reason || ""}</td>
+      <td class="${t.realized_pnl >= 0 ? "pos" : "neg"}">${t.realized_pnl?.toFixed ? t.realized_pnl.toFixed(2) : t.realized_pnl}</td>
+    </tr>`).join("");
+}
+
+let paramsLoaded = false;
+async function refresh() {
+  try {
+    const [status, stats, trades] = await Promise.all([
+      api("/api/status"), api("/api/stats"), api("/api/trades?limit=50"),
+    ]);
+    renderStatus(status);
+    renderStats(stats);
+    renderTrades(trades);
+    if (!paramsLoaded) {
+      buildParamsForm(await api("/api/params"));
+      paramsLoaded = true;
+    }
+  } catch (e) { console.error(e); }
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
